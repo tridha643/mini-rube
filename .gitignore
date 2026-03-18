@@ -1,0 +1,10 @@
+node_modules/
+.env
+dist/
+prisma/*.db
+generated/
+~/.mini-rube/
+.cursor/
+.claude/
+.agents/
+.pi/

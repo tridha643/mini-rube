@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>mini-rube</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <!-- Non-blocking: load fonts async so page renders immediately with system fonts -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600&display=swap" media="print" onload="this.media='all'" />
+  <style>
+    :root {
+      --space-1: 4px;
+      --space-2: 8px;
+      --space-3: 12px;
+      --space-4: 16px;
+      --space-5: 24px;
+      --space-6: 32px;
+      --space-7: 48px;
+      --space-8: 64px;
+
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 12px;
+
+      --gray-1: #111110;
+      --gray-2: #181817;
+      --gray-3: #1e1e1c;
+      --gray-4: #252523;
+      --gray-5: #2c2c29;
+      --gray-6: #3b3a37;
+      --gray-7: #50504b;
+      --gray-8: #6f6e69;
+      --gray-9: #8a8985;
+      --gray-10: #a3a29e;
+      --gray-11: #c4c3bf;
+      --gray-12: #eeeeeb;
+
+      --gray-a3: rgba(238, 238, 235, 0.045);
+      --gray-a4: rgba(238, 238, 235, 0.065);
+      --gray-a5: rgba(238, 238, 235, 0.09);
+
+      --accent: #c8a46e;
+      --accent-dim: rgba(200, 164, 110, 0.12);
+      --accent-border: rgba(200, 164, 110, 0.18);
+
+      --green-9: #3d7c4f;
+      --green-10: #4a9960;
+      --green-11: #6bc580;
+      --green-bg: rgba(75, 153, 96, 0.09);
+
+      --red-9: #b34040;
+      --red-11: #e5726a;
+      --red-bg: rgba(229, 114, 106, 0.07);
+
+      --yellow-11: #caa44e;
+      --yellow-bg: rgba(202, 164, 78, 0.08);
+
+      --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', monospace;
+
+      --shadow-card:
+        0 0 0 1px var(--gray-a3),
+        0 1px 2px rgba(17, 17, 16, 0.18),
+        0 3px 6px rgba(17, 17, 16, 0.12),
+        0 8px 16px rgba(17, 17, 16, 0.06);
+
+      --shadow-btn:
+        0 0 0 0.5px rgba(17, 17, 16, 0.4),
+        inset 0 0 0 1px rgba(255, 255, 255, 0.03),
+        inset 0 1px 0 rgba(255, 255, 255, 0.06),
+        0 1px 2px rgba(17, 17, 16, 0.14),
+        0 2px 4px rgba(17, 17, 16, 0.08);
+
+      --transition-fast: 150ms ease-out;
+      --transition-medium: 200ms ease-out;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--gray-1);
+      color: var(--gray-11);
+      font-family: var(--font-sans);
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      font-optical-sizing: auto;
+    }
+  </style>
+</head>
+<body>
+  <div id="root">
+    <div style="display:flex;align-items:center;justify-content:center;min-height:100vh;color:var(--gray-9);font-family:system-ui,sans-serif;font-size:14px;">
+      Loading…
+    </div>
+  </div>
+  <script type="module" src="./App.tsx"></script>
+</body>
+</html>

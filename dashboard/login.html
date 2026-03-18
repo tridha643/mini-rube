@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>mini-rube — login</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --gray-1: #111110;
+      --gray-2: #181817;
+      --gray-3: #1e1e1c;
+      --gray-5: #2c2c29;
+      --gray-6: #3b3a37;
+      --gray-9: #8a8985;
+      --gray-11: #c4c3bf;
+      --gray-12: #eeeeeb;
+      --gray-a3: rgba(238, 238, 235, 0.045);
+      --gray-a4: rgba(238, 238, 235, 0.065);
+      --accent: #c8a46e;
+      --accent-border: rgba(200, 164, 110, 0.18);
+      --red-11: #e5726a;
+      --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+      --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+      --shadow-card:
+        0 0 0 1px var(--gray-a3),
+        0 1px 2px rgba(17, 17, 16, 0.18),
+        0 3px 6px rgba(17, 17, 16, 0.12),
+        0 8px 16px rgba(17, 17, 16, 0.06);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--gray-1);
+      color: var(--gray-11);
+      font-family: var(--font-sans);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    .card {
+      background: var(--gray-3);
+      box-shadow: var(--shadow-card);
+      border-radius: 12px;
+      padding: 40px 32px;
+      width: 100%;
+      max-width: 340px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    h1 {
+      font-size: 1.25rem;
+      font-family: var(--font-mono);
+      font-weight: 600;
+      color: var(--gray-12);
+      letter-spacing: -0.02em;
+    }
+
+    h1 .brand { color: var(--accent); }
+    h1 .sep { color: var(--gray-6); }
+
+    .subtitle {
+      font-size: 13px;
+      color: var(--gray-9);
+      margin-top: -8px;
+    }
+
+    input {
+      background: var(--gray-2);
+      border: 1px solid var(--gray-a4);
+      border-radius: 6px;
+      color: var(--gray-12);
+      font-family: var(--font-mono);
+      font-size: 13px;
+      padding: 10px 12px;
+      width: 100%;
+      outline: none;
+      transition: border-color 150ms ease-out;
+    }
+
+    input::placeholder {
+      color: var(--gray-6);
+    }
+
+    input:focus {
+      border-color: var(--accent-border);
+    }
+
+    input.shake {
+      animation: shake 0.35s ease;
+      border-color: var(--red-11);
+    }
+
+    button {
+      background: linear-gradient(to bottom, rgba(200, 164, 110, 0.18), rgba(200, 164, 110, 0.10));
+      border: 1px solid var(--accent-border);
+      border-radius: 6px;
+      color: var(--accent);
+      cursor: pointer;
+      font-size: 12px;
+      font-family: var(--font-mono);
+      font-weight: 500;
+      padding: 10px;
+      transition: transform 150ms ease-out, opacity 150ms ease-out;
+      box-shadow:
+        0 0 0 0.5px rgba(17, 17, 16, 0.4),
+        inset 0 0 0 1px rgba(255, 255, 255, 0.03),
+        inset 0 1px 0 rgba(255, 255, 255, 0.06),
+        0 1px 2px rgba(17, 17, 16, 0.14),
+        0 2px 4px rgba(17, 17, 16, 0.08);
+    }
+
+    button:hover {
+      opacity: 0.88;
+    }
+
+    button:active {
+      transform: scale(0.98);
+    }
+
+    button:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+
+    .error {
+      color: var(--red-11);
+      font-size: 12px;
+      font-family: var(--font-mono);
+      min-height: 1em;
+    }
+
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      20% { transform: translateX(-6px); }
+      40% { transform: translateX(6px); }
+      60% { transform: translateX(-4px); }
+      80% { transform: translateX(4px); }
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1><span class="brand">mini</span><span class="sep">-</span>rube</h1>
+    <p class="subtitle">enter your master key</p>
+    <input id="key" type="password" placeholder="master key" autocomplete="off" />
+    <button id="btn">unlock</button>
+    <div class="error" id="err"></div>
+  </div>
+  <script>
+    const input = document.getElementById('key');
+    const btn = document.getElementById('btn');
+    const err = document.getElementById('err');
+
+    async function login() {
+      const key = input.value.trim();
+      if (!key) return;
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key }),
+        });
+        if (res.ok) {
+          window.location.href = '/';
+        } else {
+          err.textContent = 'invalid key';
+          input.classList.add('shake');
+          input.value = '';
+          setTimeout(() => input.classList.remove('shake'), 500);
+        }
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    btn.addEventListener('click', login);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') login(); });
+    input.focus();
+  </script>
+</body>
+</html>

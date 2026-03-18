@@ -1,0 +1,141 @@
+{
+  "openapi": "3.0.0",
+  "info": { "title": "Linear API", "version": "1.0.0" },
+  "servers": [{ "url": "https://api.linear.app" }],
+  "paths": {
+    "/graphql": {
+      "post": {
+        "operationId": "graphql_createIssue",
+        "summary": "Create a Linear issue",
+        "description": "Create a new issue in Linear. Use when asked to create a task, ticket, or issue in Linear.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["query", "variables"],
+                "properties": {
+                  "query": { "type": "string", "default": "mutation CreateIssue($title: String!, $description: String, $teamId: String!) { issueCreate(input: { title: $title, description: $description, teamId: $teamId }) { success issue { id title url } } }" },
+                  "variables": {
+                    "type": "object",
+                    "required": ["title", "teamId"],
+                    "properties": {
+                      "title": { "type": "string", "description": "Issue title" },
+                      "description": { "type": "string", "description": "Issue description in markdown" },
+                      "teamId": { "type": "string", "description": "Team ID to create issue in" }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Created issue" } }
+      }
+    },
+    "/graphql/listIssues": {
+      "post": {
+        "operationId": "graphql_listIssues",
+        "summary": "List Linear issues",
+        "description": "List issues assigned to me or in a team. Use when asked to show, list, or find issues in Linear.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["query"],
+                "properties": {
+                  "query": { "type": "string", "default": "query { issues(first: 20) { nodes { id title state { name } assignee { name } url createdAt } } }" },
+                  "variables": { "type": "object", "properties": {} }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "List of issues" } }
+      }
+    },
+    "/graphql/listTeams": {
+      "post": {
+        "operationId": "graphql_listTeams",
+        "summary": "List Linear teams",
+        "description": "List all teams in the workspace. Use to find teamId before creating issues.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["query"],
+                "properties": {
+                  "query": { "type": "string", "default": "query { teams { nodes { id name key } } }" },
+                  "variables": { "type": "object", "properties": {} }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "List of teams" } }
+      }
+    },
+    "/graphql/updateIssue": {
+      "post": {
+        "operationId": "graphql_updateIssue",
+        "summary": "Update a Linear issue",
+        "description": "Update an existing issue's title, description, or state.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["query", "variables"],
+                "properties": {
+                  "query": { "type": "string", "default": "mutation UpdateIssue($id: String!, $title: String, $description: String, $stateId: String) { issueUpdate(id: $id, input: { title: $title, description: $description, stateId: $stateId }) { success issue { id title url } } }" },
+                  "variables": {
+                    "type": "object",
+                    "required": ["id"],
+                    "properties": {
+                      "id": { "type": "string", "description": "Issue ID" },
+                      "title": { "type": "string" },
+                      "description": { "type": "string" },
+                      "stateId": { "type": "string" }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Updated issue" } }
+      }
+    },
+    "/graphql/addComment": {
+      "post": {
+        "operationId": "graphql_addComment",
+        "summary": "Add comment to a Linear issue",
+        "description": "Add a comment to an existing Linear issue.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["query", "variables"],
+                "properties": {
+                  "query": { "type": "string", "default": "mutation AddComment($issueId: String!, $body: String!) { commentCreate(input: { issueId: $issueId, body: $body }) { success comment { id body } } }" },
+                  "variables": {
+                    "type": "object",
+                    "required": ["issueId", "body"],
+                    "properties": {
+                      "issueId": { "type": "string", "description": "Issue ID to comment on" },
+                      "body": { "type": "string", "description": "Comment body in markdown" }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Comment added" } }
+      }
+    }
+  }
+}

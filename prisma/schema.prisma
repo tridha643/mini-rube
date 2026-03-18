@@ -1,0 +1,98 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model IntegrationDefinition {
+  id              String   @id @default(cuid())
+  slug            String   @unique
+  displayName     String
+  specUrl         String
+  baseUrl         String
+  authUrl         String
+  tokenUrl        String
+  scopes          String[] @default([])
+  defaultHeaders  Json     @default("{}")
+  authHeaderStyle String   @default("bearer") // "bearer" | "raw" | "basic"
+  authType        String   @default("oauth2") // "oauth2" | "api_key" | "bearer_token"
+  clientIdEnc     String   @default("")
+  clientIdIv      String   @default("")
+  clientSecretEnc String   @default("")
+  clientSecretIv  String   @default("")
+  enabled         Boolean  @default(true)
+  setupMethod     String   @default("")
+  setupPortalUrl  String   @default("")
+  setupPortalLabel String  @default("")
+  setupSteps      Json     @default("[]")
+  setupManifest   Json     @default("{}")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  connections     ConnectedService[]
+}
+
+model ConnectedService {
+  id                  String                  @id @default(cuid())
+  userId              String
+  service             String
+  integrationId       String?
+  integration         IntegrationDefinition?  @relation(fields: [integrationId], references: [id])
+  specUrl             String
+  baseUrl             String
+  apiKeyEncrypted     String
+  apiKeyIv            String
+  refreshTokenEnc     String                  @default("")
+  refreshTokenIv      String                  @default("")
+  tokenExpiresAt      DateTime?
+  toolCount           Int                     @default(0)
+  status              String                  @default("ACTIVE")
+  indexingStatus      String                  @default("PENDING")
+  createdAt           DateTime                @default(now())
+  tools               ServiceTool[]
+
+  @@unique([userId, service])
+}
+
+model ServiceTool {
+  id           String           @id @default(cuid())
+  serviceId    String
+  service      ConnectedService @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  toolId       String
+  name         String
+  description  String
+  method       String
+  pathTemplate String
+  inputSchema  Json
+  mapper       Json             @default("[]")
+  metadata     Json             @default("{}")
+  cluster      String
+
+  @@unique([serviceId, name])
+  @@index([cluster])
+}
+
+model NiaCluster {
+  id          String   @id @default(cuid())
+  userId      String
+  clusterName String
+  niaSourceId String
+  createdAt   DateTime @default(now())
+
+  @@unique([userId, clusterName])
+}
+
+model ToolExecutionLog {
+  id         String   @id @default(cuid())
+  userId     String
+  toolId     String
+  service    String
+  statusCode Int
+  responseMs Int
+  error      String?
+  createdAt  DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
