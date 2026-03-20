@@ -4,6 +4,27 @@ const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 12;
 const AUTH_TAG_LENGTH = 16;
 
+export function buildAuthHeader(style: string, token: string): Record<string, string> {
+  switch (style) {
+    case 'raw':
+      return { Authorization: token };
+    case 'basic':
+      return { Authorization: `Basic ${Buffer.from(token).toString('base64')}` };
+    case 'bearer':
+    default:
+      return { Authorization: `Bearer ${token}` };
+  }
+}
+
+export function safeDecrypt(enc: string, iv: string, key: string): string {
+  if (!enc || !iv || !key) return '';
+  try {
+    return decrypt(enc, iv, key);
+  } catch {
+    return '';
+  }
+}
+
 export function encrypt(text: string, keyHex: string): { encrypted: string; iv: string } {
   const key = Buffer.from(keyHex, 'hex');
   const iv = randomBytes(IV_LENGTH);

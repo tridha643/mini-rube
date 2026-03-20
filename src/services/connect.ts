@@ -1,8 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
-import { OpenAPIToolGenerator } from 'mcp-from-openapi';
 import { encrypt, decrypt } from '../crypto';
 import { resolveIntegration } from './catalog';
-import { getConnector, type ResolvedTool } from '../connectors';
+import { getConnector, GenericConnector, type ResolvedTool } from '../connectors';
 import { addToolsToIndex, removeToolsForService } from '../search';
 import { assignCluster } from '../clusters';
 import { spawnSync } from 'bun';
@@ -75,6 +74,76 @@ function buildClusterDoc(clusterName: string, tools: any[]): string {
 
 // ─── rebuildClusters ────────────────────────────────────────────────
 
+async function withRetry<T>(fn: () => Promise<T>, retries = 2, delayMs = 500): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn();
+    } catch (err: any) {
+      const isTransient =
+        /connection terminated|connection refused|too many clients|ECONNRESET/i.test(err.message ?? '');
+      if (!isTransient || attempt >= retries) throw err;
+      await new Promise((r) => setTimeout(r, delayMs * (attempt + 1)));
+    }
+  }
+}
+
+async function rebuildOneCluster(
+  db: PrismaClient,
+  userId: string,
+  clusterName: string,
+): Promise<void> {
+  const tools = await withRetry(() =>
+    db.serviceTool.findMany({
+      where: { cluster: clusterName, service: { userId, status: 'ACTIVE' } },
+      include: { service: true },
+    }),
+  );
+
+  if (tools.length === 0) {
+    const existing = await withRetry(() =>
+      db.niaCluster.findUnique({
+        where: { userId_clusterName: { userId, clusterName } },
+      }),
+    );
+    if (existing) {
+      niaSourceDelete(existing.niaSourceId);
+      await withRetry(() => db.niaCluster.delete({ where: { id: existing.id } }));
+    }
+    return;
+  }
+
+  const clusterDir = join(NIA_CLUSTERS_DIR, userId, clusterName);
+  mkdirSync(clusterDir, { recursive: true });
+  const doc = buildClusterDoc(clusterName, tools);
+  writeFileSync(join(clusterDir, 'tools.md'), doc, 'utf8');
+
+  const newSourceId = niaLocalAdd(clusterDir);
+  if (!newSourceId) {
+    console.error(`[Nia] Failed to add local source for cluster ${clusterName}`);
+    return;
+  }
+
+  niaLocalSync(newSourceId);
+
+  const old = await withRetry(() =>
+    db.niaCluster.findUnique({
+      where: { userId_clusterName: { userId, clusterName } },
+    }),
+  );
+
+  await withRetry(() =>
+    db.niaCluster.upsert({
+      where: { userId_clusterName: { userId, clusterName } },
+      create: { userId, clusterName, niaSourceId: newSourceId },
+      update: { niaSourceId: newSourceId },
+    }),
+  );
+
+  if (old && old.niaSourceId !== newSourceId) {
+    niaSourceDelete(old.niaSourceId);
+  }
+}
+
 export async function rebuildClusters(
   db: PrismaClient,
   userId: string,
@@ -82,81 +151,11 @@ export async function rebuildClusters(
 ): Promise<void> {
   for (const clusterName of clusterNames) {
     try {
-      const tools = await db.serviceTool.findMany({
-        where: { cluster: clusterName, service: { userId, status: 'ACTIVE' } },
-        include: { service: true },
-      });
-
-      if (tools.length === 0) {
-        const existing = await db.niaCluster.findUnique({
-          where: { userId_clusterName: { userId, clusterName } },
-        });
-        if (existing) {
-          niaSourceDelete(existing.niaSourceId);
-          await db.niaCluster.delete({ where: { id: existing.id } });
-        }
-        continue;
-      }
-
-      const clusterDir = join(NIA_CLUSTERS_DIR, userId, clusterName);
-      mkdirSync(clusterDir, { recursive: true });
-      const doc = buildClusterDoc(clusterName, tools);
-      writeFileSync(join(clusterDir, 'tools.md'), doc, 'utf8');
-
-      const newSourceId = niaLocalAdd(clusterDir);
-      if (!newSourceId) {
-        console.error(`[Nia] Failed to add local source for cluster ${clusterName}`);
-        continue;
-      }
-
-      niaLocalSync(newSourceId);
-
-      const old = await db.niaCluster.findUnique({
-        where: { userId_clusterName: { userId, clusterName } },
-      });
-
-      await db.niaCluster.upsert({
-        where: { userId_clusterName: { userId, clusterName } },
-        create: { userId, clusterName, niaSourceId: newSourceId },
-        update: { niaSourceId: newSourceId },
-      });
-
-      if (old && old.niaSourceId !== newSourceId) {
-        niaSourceDelete(old.niaSourceId);
-      }
+      await rebuildOneCluster(db, userId, clusterName);
     } catch (err) {
       console.error(`[rebuildClusters] Error for cluster ${clusterName}:`, err);
     }
   }
-}
-
-// ─── Generic fallback: resolve tools without a connector ────────────
-
-async function resolveToolsGeneric(specUrl: string, baseUrl: string): Promise<ResolvedTool[]> {
-  let generator: OpenAPIToolGenerator;
-  if (specUrl.startsWith('http://') || specUrl.startsWith('https://')) {
-    generator = await OpenAPIToolGenerator.fromURL(specUrl, { baseUrl, validate: false });
-  } else {
-    generator = await OpenAPIToolGenerator.fromFile(specUrl, { baseUrl, validate: false });
-  }
-
-  const raw = await generator.generateTools({ includeDeprecated: false });
-
-  return raw.map((t) => ({
-    name: t.name,
-    operationId: t.metadata?.operationId,
-    description: t.description || '',
-    method: (t.metadata?.method || 'get').toLowerCase(),
-    pathTemplate: t.metadata?.path || '',
-    inputSchema: t.inputSchema || {},
-    mapper: (t.mapper || []).map((m: any) => ({
-      inputKey: m.inputKey,
-      type: m.type,
-      key: m.key,
-      required: m.required,
-    })),
-    metadata: t.metadata || {},
-  }));
 }
 
 // ─── connectService ──────────────────────────────────────────────────
@@ -171,24 +170,34 @@ export async function connectService(
   if (!integration) throw new Error(`Unknown or disabled integration: ${serviceName}`);
 
   const integrationDef = await db.integrationDefinition.findUnique({ where: { slug: serviceName } });
-  const connector = getConnector(serviceName);
+  const connector = getConnector(serviceName) ?? new GenericConnector({
+    slug: serviceName,
+    displayName: serviceName,
+    specUrl: integration.specUrl,
+    baseUrl: integration.baseUrl,
+    authType: 'oauth2',
+    authHeaderStyle: integration.authHeaderStyle as 'bearer' | 'raw' | 'basic',
+    defaultHeaders: integration.defaultHeaders,
+  });
 
-  console.log(`[connect] Fetching tools for ${serviceName}${connector ? ' (connector)' : ' (generic)'}...`);
+  console.log(`[connect] Fetching tools for ${serviceName}...`);
 
   let resolvedTools: ResolvedTool[];
   try {
-    if (connector) {
-      resolvedTools = await connector.resolveSpec();
-      resolvedTools = connector.filterTools(resolvedTools);
-    } else {
-      resolvedTools = await resolveToolsGeneric(integration.specUrl, integration.baseUrl);
-    }
+    resolvedTools = connector.filterTools(await connector.resolveSpec());
   } catch (err) {
     console.error(`[connect] Failed to resolve tools for ${serviceName}:`, err);
     throw err;
   }
 
   const { encrypted, iv } = encrypt(accessToken, ENCRYPTION_KEY);
+
+  // Compute clusters once — used for both DB insert and Orama indexing
+  const enriched = resolvedTools.map((t) => ({
+    ...t,
+    toolId: `${serviceName}__${t.operationId || t.name}`,
+    cluster: assignCluster({ name: t.name, description: t.description, pathTemplate: t.pathTemplate }),
+  }));
 
   const connected = await db.$transaction(async (tx) => {
     const svc = await tx.connectedService.upsert({
@@ -201,7 +210,7 @@ export async function connectService(
         baseUrl: integration.baseUrl,
         apiKeyEncrypted: encrypted,
         apiKeyIv: iv,
-        toolCount: resolvedTools.length,
+        toolCount: enriched.length,
         status: 'ACTIVE',
         indexingStatus: 'PENDING',
       },
@@ -209,7 +218,7 @@ export async function connectService(
         integrationId: integrationDef?.id,
         apiKeyEncrypted: encrypted,
         apiKeyIv: iv,
-        toolCount: resolvedTools.length,
+        toolCount: enriched.length,
         status: 'ACTIVE',
         indexingStatus: 'PENDING',
       },
@@ -217,9 +226,9 @@ export async function connectService(
 
     await tx.serviceTool.deleteMany({ where: { serviceId: svc.id } });
     await tx.serviceTool.createMany({
-      data: resolvedTools.map((t) => ({
+      data: enriched.map((t) => ({
         serviceId: svc.id,
-        toolId: `${serviceName}__${t.operationId || t.name}`,
+        toolId: t.toolId,
         name: t.name,
         description: t.description.slice(0, 500),
         method: t.method,
@@ -227,31 +236,24 @@ export async function connectService(
         inputSchema: t.inputSchema,
         mapper: t.mapper as any,
         metadata: t.metadata as any,
-        cluster: assignCluster({
-          name: t.name,
-          description: t.description,
-          pathTemplate: t.pathTemplate,
-        }),
+        cluster: t.cluster,
       })),
     });
 
     return svc;
-  });
+  }, { timeout: 30_000 });
 
-  console.log(`[connect] ${resolvedTools.length} tools stored for ${serviceName}`);
+  console.log(`[connect] ${enriched.length} tools stored for ${serviceName}`);
 
-  const oramaDocs = resolvedTools.map((t) => {
-    const cluster = assignCluster({ name: t.name, description: t.description, pathTemplate: t.pathTemplate });
-    return {
-      toolId: `${serviceName}__${t.operationId || t.name}`,
-      name: t.name,
-      description: t.description.slice(0, 500),
-      service: serviceName,
-      cluster,
-      method: t.method,
-      pathTemplate: t.pathTemplate,
-    };
-  });
+  const oramaDocs = enriched.map((t) => ({
+    toolId: t.toolId,
+    name: t.name,
+    description: t.description.slice(0, 500),
+    service: serviceName,
+    cluster: t.cluster,
+    method: t.method,
+    pathTemplate: t.pathTemplate,
+  }));
 
   try {
     await addToolsToIndex(oramaDocs);

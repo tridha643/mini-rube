@@ -1,5 +1,4 @@
-import { sign, verify } from '../session';
-import { encrypt } from '../crypto';
+import { sign, verify, parseCookies } from '../session';
 import { connectService } from '../services/connect';
 import { resolveIntegration } from '../services/catalog';
 import { getConnector } from '../connectors';
@@ -7,16 +6,6 @@ import type { PrismaClient } from '@prisma/client';
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000';
 const CALLBACK_URL = `${BASE_URL}/auth/callback`;
-
-function parseCookies(header: string | null): Record<string, string> {
-  if (!header) return {};
-  return Object.fromEntries(
-    header.split('; ').map((c) => {
-      const idx = c.indexOf('=');
-      return [c.slice(0, idx).trim(), c.slice(idx + 1).trim()];
-    })
-  );
-}
 
 export async function handleAuthRedirect(service: string, req: Request, db: PrismaClient): Promise<Response> {
   const integration = await resolveIntegration(db, service);
@@ -122,36 +111,18 @@ export async function handleAuthCallback(
     return new Response('Token exchange failed', { status: 500 });
   }
 
-  const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || '';
-  const integrationDef = await db.integrationDefinition.findUnique({ where: { slug: service } });
-  const { encrypted, iv } = encrypt(accessToken, ENCRYPTION_KEY);
-
-  await db.connectedService.upsert({
-    where: { userId_service: { userId: 'owner', service } },
-    create: {
-      userId: 'owner',
-      service,
-      integrationId: integrationDef?.id,
-      specUrl: integration.specUrl,
-      baseUrl: integration.baseUrl,
-      apiKeyEncrypted: encrypted,
-      apiKeyIv: iv,
-      toolCount: 0,
-      status: 'ACTIVE',
-      indexingStatus: 'PENDING',
-    },
-    update: {
-      apiKeyEncrypted: encrypted,
-      apiKeyIv: iv,
-      toolCount: 0,
-      status: 'ACTIVE',
-      indexingStatus: 'PENDING',
-    },
-  });
-
-  connectService(db, 'owner', service, accessToken).catch((err) => {
-    console.error('[OAuth] Background connectService failed:', err);
-  });
+  try {
+    await connectService(db, 'owner', service, accessToken);
+  } catch (err) {
+    console.error('[OAuth] connectService failed:', err);
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: `/?connected=${encodeURIComponent(service)}&status=error`,
+        'Set-Cookie': 'oauth_state=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0',
+      },
+    });
+  }
 
   return new Response(null, {
     status: 302,

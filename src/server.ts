@@ -5,9 +5,10 @@ import { requireAuth, createSessionCookie } from './session';
 import { searchTools, syncToolsToIndex, getIndexStats } from './search';
 import { connectService, revokeService, refreshTools } from './services/connect';
 import { resolveIntegration } from './services/catalog';
-import { encrypt, decrypt } from './crypto';
+import { encrypt, decrypt, buildAuthHeader } from './crypto';
 import { handleAuthRedirect, handleAuthCallback } from './oauth/handler';
-import { getConnector, hydrateRegistry, type ToolRef } from './connectors';
+import { getConnector, hydrateRegistry, buildRequestFromMapper, type ToolRef } from './connectors';
+import { ensureIntegrationDefinitionsIfEmpty } from './integration-definitions-seed';
 import { db } from './db';
 import dashboard from '../dashboard/index.html';
 import loginPage from '../dashboard/login.html';
@@ -16,61 +17,22 @@ const PORT = Number(process.env.PORT) || 3000;
 const MINI_RUBE_KEY = process.env.MINI_RUBE_KEY || '';
 const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || '';
 
-// ─── Fallback request builder for services without a connector ──────────
+// ─── Fallback request builder (no connector) ────────────────────────────
 
-import type { TransformedRequest } from './connectors';
-import { buildAuthHeader } from './services/catalog';
-
-function fallbackTransformRequest(
-  tool: ToolRef,
-  flatParams: Record<string, any>,
-  token: string,
+function buildFallbackRequest(
+  toolRef: ToolRef,
   integration: { baseUrl: string; defaultHeaders: Record<string, string>; authHeaderStyle: string },
-): TransformedRequest {
-  const mapper = tool.mapper || [];
-  let path = tool.pathTemplate;
-  const query = new URLSearchParams();
-  let bodyObj: Record<string, any> | undefined;
-
-  for (const m of mapper) {
-    const value = flatParams[m.inputKey];
-    if (value === undefined) continue;
-    switch (m.type) {
-      case 'path':
-        path = path.replace(`{${m.key}}`, encodeURIComponent(String(value)));
-        break;
-      case 'query':
-        query.set(m.key, String(value));
-        break;
-      case 'body':
-      case 'formData':
-        if (!bodyObj) bodyObj = {};
-        bodyObj[m.key] = value;
-        break;
-    }
-  }
-
-  if (!bodyObj && mapper.length === 0 && Object.keys(flatParams).length > 0) {
-    const isRead = ['GET', 'HEAD', 'DELETE'].includes(tool.method.toUpperCase());
-    if (isRead) {
-      for (const [k, v] of Object.entries(flatParams)) {
-        if (v !== undefined) query.set(k, String(v));
-      }
-    } else {
-      bodyObj = flatParams;
-    }
-  }
-
-  const queryStr = query.toString();
-  const url = `${integration.baseUrl}${path}${queryStr ? '?' + queryStr : ''}`;
-  const body = bodyObj ? JSON.stringify(bodyObj) : undefined;
-
+  accessToken: string,
+  params: Record<string, any>,
+) {
+  const serverUrl = toolRef.metadata?.servers?.[0]?.url || integration.baseUrl;
+  const { url, body } = buildRequestFromMapper(serverUrl, toolRef.pathTemplate, toolRef.method, toolRef.mapper, params);
   return {
     url,
-    method: tool.method.toUpperCase(),
+    method: toolRef.method.toUpperCase(),
     headers: {
       ...(integration.defaultHeaders || {}),
-      ...buildAuthHeader(integration.authHeaderStyle, token),
+      ...buildAuthHeader(integration.authHeaderStyle, accessToken),
       ...(body ? { 'Content-Type': 'application/json' } : {}),
     },
     body,
@@ -241,7 +203,7 @@ mcpServer.tool(
 
     const req = connector
       ? connector.transformRequest(toolRef, effectiveParams, accessToken)
-      : fallbackTransformRequest(toolRef, effectiveParams, accessToken, integration);
+      : buildFallbackRequest(toolRef, integration, accessToken, effectiveParams);
 
     const { url, method, headers, body } = req;
 
@@ -362,9 +324,8 @@ async function handleRefreshTools(req: Request, userId: string): Promise<Respons
 
 // ─── Integration catalog handlers ─────────────────────────────────────
 
-async function handleListIntegrations(_req: Request, _userId: string): Promise<Response> {
-  const defs = await db.integrationDefinition.findMany({ orderBy: { displayName: 'asc' } });
-  const safe = defs.map((d) => ({
+function formatIntegration(d: any) {
+  return {
     id: d.id,
     slug: d.slug,
     displayName: d.displayName,
@@ -385,8 +346,12 @@ async function handleListIntegrations(_req: Request, _userId: string): Promise<R
     setupSteps: d.setupSteps,
     setupManifest: d.setupManifest,
     createdAt: d.createdAt,
-  }));
-  return Response.json(safe);
+  };
+}
+
+async function handleListIntegrations(_req: Request, _userId: string): Promise<Response> {
+  const defs = await db.integrationDefinition.findMany({ orderBy: { displayName: 'asc' } });
+  return Response.json(defs.map(formatIntegration));
 }
 
 async function handleCreateIntegration(req: Request, _userId: string): Promise<Response> {
@@ -447,21 +412,18 @@ async function handleUpdateIntegration(req: Request, _userId: string): Promise<R
   if (body.authHeaderStyle !== undefined) data.authHeaderStyle = body.authHeaderStyle;
   if (body.authType !== undefined) data.authType = body.authType;
   if (body.enabled !== undefined) data.enabled = body.enabled;
-  if (body.clientId !== undefined) {
-    const cred = encrypt(body.clientId, ENCRYPTION_KEY);
-    data.clientIdEnc = cred.encrypted;
-    data.clientIdIv = cred.iv;
-  }
-  if (body.clientSecret !== undefined) {
-    const cred = encrypt(body.clientSecret, ENCRYPTION_KEY);
-    data.clientSecretEnc = cred.encrypted;
-    data.clientSecretIv = cred.iv;
-  }
   if (body.setupMethod !== undefined) data.setupMethod = body.setupMethod;
   if (body.setupPortalUrl !== undefined) data.setupPortalUrl = body.setupPortalUrl;
   if (body.setupPortalLabel !== undefined) data.setupPortalLabel = body.setupPortalLabel;
   if (body.setupSteps !== undefined) data.setupSteps = body.setupSteps;
   if (body.setupManifest !== undefined) data.setupManifest = body.setupManifest;
+  for (const [field, encKey, ivKey] of [['clientId', 'clientIdEnc', 'clientIdIv'], ['clientSecret', 'clientSecretEnc', 'clientSecretIv']] as const) {
+    if (body[field] !== undefined) {
+      const cred = encrypt(body[field], ENCRYPTION_KEY);
+      data[encKey] = cred.encrypted;
+      data[ivKey] = cred.iv;
+    }
+  }
 
   await db.integrationDefinition.update({ where: { slug }, data });
   await hydrateRegistry(db);
@@ -571,30 +533,7 @@ async function handleDashboard(_req: Request, userId: string): Promise<Response>
     }),
   ]);
 
-  const integrations = defs.map((d) => ({
-    id: d.id,
-    slug: d.slug,
-    displayName: d.displayName,
-    specUrl: d.specUrl,
-    baseUrl: d.baseUrl,
-    authUrl: d.authUrl,
-    tokenUrl: d.tokenUrl,
-    scopes: d.scopes,
-    defaultHeaders: d.defaultHeaders,
-    authHeaderStyle: d.authHeaderStyle,
-    authType: d.authType,
-    enabled: d.enabled,
-    hasCredentials: !!(d.clientIdEnc && d.clientSecretEnc),
-    hasConnector: !!getConnector(d.slug),
-    setupMethod: d.setupMethod,
-    setupPortalUrl: d.setupPortalUrl,
-    setupPortalLabel: d.setupPortalLabel,
-    setupSteps: d.setupSteps,
-    setupManifest: d.setupManifest,
-    createdAt: d.createdAt,
-  }));
-
-  return Response.json({ userId, integrations, services, logs });
+  return Response.json({ userId, integrations: defs.map(formatIntegration), services, logs });
 }
 
 // ─── Bun.serve() ─────────────────────────────────────────────────────────
@@ -634,15 +573,14 @@ function startHttpServer() {
         GET: requireAuth(handleListIntegrations),
         POST: requireAuth(handleCreateIntegration),
       },
+      '/api/integrations/:slug': {
+        PATCH: requireAuth(handleUpdateIntegration),
+      },
       '/api/setup/guides': { GET: requireAuth(handleSetupGuides) },
       '/api/setup/github/manifest': { POST: requireAuth(handleGitHubManifestInit) },
       '/api/setup/github/callback': { GET: handleGitHubManifestCallback },
     },
-    async fetch(req) {
-      const url = new URL(req.url);
-      if (req.method === 'PATCH' && url.pathname.startsWith('/api/integrations/')) {
-        return requireAuth(handleUpdateIntegration)(req);
-      }
+    fetch() {
       return new Response('Not found', { status: 404 });
     },
     development: {
@@ -654,6 +592,13 @@ function startHttpServer() {
 }
 
 // ─── Entry point ──────────────────────────────────────────────────────────
+
+const bootstrappedDefs = await ensureIntegrationDefinitionsIfEmpty(db);
+if (bootstrappedDefs) {
+  console.log(
+    '[mini-rube] No integration definitions in DB — inserted defaults (GitHub, Linear, Notion, Slack). Use + add integration or `bun run db:seed` to refresh from .env.',
+  );
+}
 
 await hydrateRegistry(db);
 

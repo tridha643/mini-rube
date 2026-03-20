@@ -5,9 +5,6 @@ import { GitHubConnector } from './github';
 import { LinearConnector } from './linear';
 import { NotionConnector } from './notion';
 import { SlackConnector } from './slack';
-import { decrypt } from '../crypto';
-
-const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || '';
 
 const BUILTIN_CONNECTORS: Connector[] = [
   new GitHubConnector(),
@@ -18,6 +15,7 @@ const BUILTIN_CONNECTORS: Connector[] = [
 
 class ConnectorRegistry {
   private connectors = new Map<string, Connector>();
+  private builtinsRegistered = false;
 
   register(connector: Connector): void {
     this.connectors.set(connector.config.slug, connector);
@@ -41,8 +39,11 @@ class ConnectorRegistry {
    * DB-only integrations get a GenericConnector.
    */
   async hydrate(db: PrismaClient): Promise<void> {
-    for (const connector of BUILTIN_CONNECTORS) {
-      this.connectors.set(connector.config.slug, connector);
+    if (!this.builtinsRegistered) {
+      for (const connector of BUILTIN_CONNECTORS) {
+        this.connectors.set(connector.config.slug, connector);
+      }
+      this.builtinsRegistered = true;
     }
 
     const defs = await db.integrationDefinition.findMany({ where: { enabled: true } });
@@ -62,15 +63,6 @@ class ConnectorRegistry {
     console.log(
       `[registry] ${this.connectors.size} connectors loaded (${BUILTIN_CONNECTORS.length} built-in, ${defs.length} from DB)`,
     );
-  }
-}
-
-function safeDecrypt(enc: string, iv: string): string {
-  if (!enc || !iv || !ENCRYPTION_KEY) return '';
-  try {
-    return decrypt(enc, iv, ENCRYPTION_KEY);
-  } catch {
-    return '';
   }
 }
 

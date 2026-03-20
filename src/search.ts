@@ -115,27 +115,31 @@ export async function syncToolsToIndex(db: PrismaClient, userId: string): Promis
 
 export async function addToolsToIndex(tools: Array<ToolDoc>): Promise<void> {
   for (const t of tools) {
-    if (indexedIds.has(t.toolId)) {
-      try { remove(oramaDb, indexedIds.get(t.toolId)!); } catch { /* ok */ }
+    const existing = indexedIds.get(t.toolId);
+    if (existing) {
+      try { remove(oramaDb, existing); } catch { /* ok */ }
+      indexedIds.delete(t.toolId);
     }
-    const id = await insert(oramaDb, t);
-    indexedIds.set(t.toolId, id);
+  }
+  const ids = await insertMultiple(oramaDb, tools);
+  for (let i = 0; i < tools.length; i++) {
+    const id = ids[i];
+    const tool = tools[i];
+    if (id && tool) indexedIds.set(tool.toolId, id);
   }
 }
 
 export async function removeToolsForService(serviceName: string): Promise<number> {
-  let removed = 0;
   const prefix = `${serviceName}__`;
+  const matches: [string, string][] = [];
   for (const [toolId, oramaId] of indexedIds) {
-    if (toolId.startsWith(prefix)) {
-      try {
-        remove(oramaDb, oramaId);
-        indexedIds.delete(toolId);
-        removed++;
-      } catch { /* already gone */ }
-    }
+    if (toolId.startsWith(prefix)) matches.push([toolId, oramaId]);
   }
-  return removed;
+  for (const [toolId, oramaId] of matches) {
+    try { remove(oramaDb, oramaId); } catch { /* already gone */ }
+    indexedIds.delete(toolId);
+  }
+  return matches.length;
 }
 
 /**
@@ -154,9 +158,8 @@ function extractServiceHint(intent: string): string | null {
 export async function searchTools(
   db: PrismaClient,
   intent: string,
-  userId: string
+  _userId: string
 ): Promise<ToolResult[]> {
-  await syncToolsToIndex(db, userId);
   const indexed = await count(oramaDb);
   if (indexed === 0) return [];
 
@@ -168,24 +171,11 @@ export async function searchTools(
     relevance: BM25_PARAMS,
   } as const;
 
-  // Pass 1: broad fuzzy search
-  const broad = await search(oramaDb, {
-    ...baseParams,
-    term: intent,
-    tolerance: 2,
-    threshold: 0,
-    limit: 20,
-  } as any);
-
-  // Pass 2: tight exact-match search (no typo tolerance)
-  const exact = await search(oramaDb, {
-    ...baseParams,
-    term: intent,
-    exact: true,
-    tolerance: 0,
-    threshold: 0,
-    limit: 10,
-  } as any);
+  // Pass 1 + 2 in parallel: broad fuzzy and tight exact-match
+  const [broad, exact] = await Promise.all([
+    search(oramaDb, { ...baseParams, term: intent, tolerance: 2, threshold: 0, limit: 20 } as any),
+    search(oramaDb, { ...baseParams, term: intent, exact: true, tolerance: 0, threshold: 0, limit: 10 } as any),
+  ]);
 
   // Pass 3: if intent mentions a known service, search scoped to that service
   const svcHint = extractServiceHint(intent);

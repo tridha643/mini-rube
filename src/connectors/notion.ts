@@ -8,7 +8,7 @@ export class NotionConnector extends AbstractConnector {
   readonly config: ConnectorConfig = {
     slug: 'notion',
     displayName: 'Notion',
-    specUrl: 'https://raw.githubusercontent.com/Chriscbr/notion-openapi/main/openapi.json',
+    specUrl: './specs/notion.json',
     baseUrl: 'https://api.notion.com',
     authType: 'oauth2',
     authUrl: 'https://api.notion.com/v1/oauth/authorize',

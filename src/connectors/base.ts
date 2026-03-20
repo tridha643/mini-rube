@@ -1,4 +1,5 @@
 import { OpenAPIToolGenerator } from 'mcp-from-openapi';
+import { buildAuthHeader as buildAuthHeaderFromStyle } from '../crypto';
 
 export interface ConnectorConfig {
   slug: string;
@@ -79,23 +80,11 @@ export interface Connector {
   transformResponse?(raw: Response): Promise<any>;
 }
 
-function buildAuthHeaderForStyle(style: string, token: string): Record<string, string> {
-  switch (style) {
-    case 'raw':
-      return { Authorization: token };
-    case 'basic':
-      return { Authorization: `Basic ${Buffer.from(token).toString('base64')}` };
-    case 'bearer':
-    default:
-      return { Authorization: `Bearer ${token}` };
-  }
-}
-
 /**
  * Use the mapper from mcp-from-openapi to build the HTTP request.
  * Each mapper entry tells us exactly where a param goes: path, query, header, or body.
  */
-function buildRequestFromMapper(
+export function buildRequestFromMapper(
   baseUrl: string,
   pathTemplate: string,
   method: string,
@@ -228,7 +217,7 @@ export abstract class AbstractConnector implements Connector {
   }
 
   buildAuthHeader(token: string): Record<string, string> {
-    return buildAuthHeaderForStyle(this.config.authHeaderStyle, token);
+    return buildAuthHeaderFromStyle(this.config.authHeaderStyle, token);
   }
 
   transformRequest(

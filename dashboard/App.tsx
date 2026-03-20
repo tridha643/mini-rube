@@ -795,13 +795,20 @@ function App() {
     const params = new URLSearchParams(window.location.search);
     return params.get('connected');
   });
+  const [dashboardReady, setDashboardReady] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
 
   const fetchDashboard = useCallback(async () => {
     try {
       const res = await fetch('/api/dashboard');
       if (!res.ok) {
-        if (res.status === 401) window.location.href = '/login';
-        return;
+        if (res.status === 401) {
+          window.location.href = '/login';
+          return null;
+        }
+        setFetchError(`Could not load dashboard (HTTP ${res.status})`);
+        setDashboardReady(true);
+        return null;
       }
       const data = await res.json() as {
         userId: string;
@@ -809,12 +816,17 @@ function App() {
         services: ServiceInfo[];
         logs: LogEntry[];
       };
+      setFetchError(null);
       setIntegrations(data.integrations);
       setServices(data.services);
       setLogs(data.logs);
+      setDashboardReady(true);
       return data;
-    } catch {}
-    return null;
+    } catch {
+      setFetchError('Network error — is the mini-rube server running?');
+      setDashboardReady(true);
+      return null;
+    }
   }, []);
 
   useEffect(() => {
@@ -968,6 +980,59 @@ function App() {
   const serviceMap = Object.fromEntries(services.map((s) => [s.service, s])) as Record<string, ServiceInfo>;
   const connectedCount = services.filter((s) => s.status === 'ACTIVE').length;
 
+  if (!dashboardReady && !fetchError) {
+    return (
+      <div style={{
+        minHeight: '100vh',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 'var(--space-3)',
+        color: 'var(--gray-9)',
+        fontSize: 14,
+        fontFamily: 'var(--font-mono)',
+      }}>
+        <span>Loading dashboard…</span>
+      </div>
+    );
+  }
+
+  if (fetchError) {
+    return (
+      <div style={{
+        maxWidth: 420,
+        margin: 'var(--space-8) auto',
+        padding: 'var(--space-6)',
+        textAlign: 'center',
+        background: 'var(--gray-3)',
+        borderRadius: 'var(--radius-lg)',
+        boxShadow: 'var(--shadow-card)',
+        border: '1px solid var(--gray-a4)',
+      }}>
+        <p style={{
+          color: 'var(--red-11)',
+          fontFamily: 'var(--font-mono)',
+          fontSize: 13,
+          lineHeight: 1.5,
+          marginBottom: 'var(--space-5)',
+        }}>
+          {fetchError}
+        </p>
+        <Button
+          variant="primary"
+          onClick={() => {
+            setFetchError(null);
+            setDashboardReady(false);
+            void fetchDashboard();
+          }}
+        >
+          retry
+        </Button>
+      </div>
+    );
+  }
+
   const formInitial: FormData = editTarget
     ? {
         slug: editTarget.slug,
@@ -1100,25 +1165,61 @@ function App() {
       </AnimatePresence>
 
       {/* Service Cards */}
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
-        gap: 'var(--space-4)',
-        marginBottom: 'var(--space-7)',
-      }}>
-        {integrations.map((def) => (
-          <ServiceCard
-            key={def.slug}
-            def={def}
-            connection={serviceMap[def.slug]}
-            onConnect={handleConnect}
-            onRevoke={handleRevoke}
-            onEdit={handleEdit}
-            onSetup={handleSetup}
-            onRefresh={handleRefresh}
-          />
-        ))}
-      </div>
+      {integrations.length === 0 ? (
+        <div style={{
+          background: 'var(--gray-3)',
+          boxShadow: 'var(--shadow-card)',
+          borderRadius: 'var(--radius-lg)',
+          padding: 'var(--space-7)',
+          marginBottom: 'var(--space-7)',
+          border: '1px solid var(--gray-a4)',
+          textAlign: 'center',
+        }}>
+          <p style={{
+            color: 'var(--gray-11)',
+            fontSize: 14,
+            lineHeight: 1.6,
+            marginBottom: 'var(--space-4)',
+            maxWidth: 520,
+            marginLeft: 'auto',
+            marginRight: 'auto',
+          }}>
+            No integrations are defined yet. Add one with the button above, or restart the server after a fresh database migration — built-in GitHub, Linear, Notion, and Slack definitions are inserted automatically when the table is empty.
+          </p>
+          <p style={{
+            color: 'var(--gray-8)',
+            fontFamily: 'var(--font-mono)',
+            fontSize: 12,
+            lineHeight: 1.5,
+            marginBottom: 'var(--space-5)',
+          }}>
+            To load OAuth client IDs from your environment, run <span style={{ color: 'var(--accent)' }}>bun run db:seed</span>.
+          </p>
+          <Button variant="primary" onClick={() => { setEditTarget(null); setShowForm(true); }}>
+            + add integration
+          </Button>
+        </div>
+      ) : (
+        <div style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+          gap: 'var(--space-4)',
+          marginBottom: 'var(--space-7)',
+        }}>
+          {integrations.map((def) => (
+            <ServiceCard
+              key={def.slug}
+              def={def}
+              connection={serviceMap[def.slug]}
+              onConnect={handleConnect}
+              onRevoke={handleRevoke}
+              onEdit={handleEdit}
+              onSetup={handleSetup}
+              onRefresh={handleRefresh}
+            />
+          ))}
+        </div>
+      )}
 
       {/* Execution Log */}
       <div style={{

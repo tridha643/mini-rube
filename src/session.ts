@@ -39,7 +39,7 @@ export function createSessionCookie(userId: string): string {
   return sign({ userId, iat: now, exp: now + 86400 });
 }
 
-function parseCookies(header: string | null): Record<string, string> {
+export function parseCookies(header: string | null): Record<string, string> {
   if (!header) return {};
   return Object.fromEntries(
     header.split('; ').map((c) => {
@@ -56,6 +56,11 @@ export function requireAuth(handler: AuthHandler): (req: Request) => Response | 
     const cookies = parseCookies(req.headers.get('cookie'));
     const session = verify(cookies['session'] || '');
     if (!session?.userId) {
+      const path = new URL(req.url).pathname;
+      // API clients use fetch(); a 302 to /login returns HTML and breaks res.json().
+      if (path.startsWith('/api/')) {
+        return Response.json({ error: 'Unauthorized' }, { status: 401 });
+      }
       return new Response(null, { status: 302, headers: { Location: '/login' } });
     }
     return handler(req, session.userId as string);

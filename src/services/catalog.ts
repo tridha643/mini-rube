@@ -1,5 +1,5 @@
 import type { PrismaClient, IntegrationDefinition } from '@prisma/client';
-import { decrypt } from '../crypto';
+import { safeDecrypt } from '../crypto';
 
 const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || '';
 
@@ -15,18 +15,6 @@ export interface ResolvedIntegration {
   authHeaderStyle: string;
   clientId: string;
   clientSecret: string;
-}
-
-export function buildAuthHeader(style: string, token: string): Record<string, string> {
-  switch (style) {
-    case 'raw':
-      return { Authorization: token };
-    case 'basic':
-      return { Authorization: `Basic ${Buffer.from(token).toString('base64')}` };
-    case 'bearer':
-    default:
-      return { Authorization: `Bearer ${token}` };
-  }
 }
 
 export async function resolveIntegration(
@@ -60,16 +48,7 @@ function hydrateDefinition(def: IntegrationDefinition): ResolvedIntegration {
     scopes: def.scopes,
     defaultHeaders: (def.defaultHeaders as Record<string, string>) || {},
     authHeaderStyle: def.authHeaderStyle,
-    clientId: safeDecrypt(def.clientIdEnc, def.clientIdIv),
-    clientSecret: safeDecrypt(def.clientSecretEnc, def.clientSecretIv),
+    clientId: safeDecrypt(def.clientIdEnc, def.clientIdIv, ENCRYPTION_KEY),
+    clientSecret: safeDecrypt(def.clientSecretEnc, def.clientSecretIv, ENCRYPTION_KEY),
   };
-}
-
-function safeDecrypt(enc: string, iv: string): string {
-  if (!enc || !iv || !ENCRYPTION_KEY) return '';
-  try {
-    return decrypt(enc, iv, ENCRYPTION_KEY);
-  } catch {
-    return '';
-  }
 }

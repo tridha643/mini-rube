@@ -7,7 +7,7 @@ export type {
   ResolvedTool,
   ToolRef,
 } from './base';
-export { AbstractConnector, GenericConnector } from './base';
+export { AbstractConnector, GenericConnector, buildRequestFromMapper } from './base';
 export { GitHubConnector } from './github';
 export { LinearConnector } from './linear';
 export { NotionConnector } from './notion';
